@@ -1,0 +1,182 @@
+# peg.zig
+
+一个基于 comptime 的 PEG（解析表达式文法）解析器组合子库，使用 Zig 编写。
+
+所有解析器在编译期求值，实现零成本抽象，无运行时分发开销。
+
+## 快速开始
+
+```bash
+zig build test
+```
+
+## 用法
+
+```zig
+const peg = @import("peg.zig");
+
+// 基础解析器
+const res = try peg.tag("hello")("hello world");
+// res.matched == "hello", res.rest == " world"
+
+const c = try peg.char('a')("abc");
+// c.matched == "a", c.rest == "bc"
+
+// 使用组合子组合解析器
+const p = comptime peg.seq(.{ peg.alpha, peg.many(peg.alnum) });
+const r = try p("foo123 = 42");
+// r.matched == "foo123", r.rest == " = 42"
+```
+
+## API 参考
+
+### 核心类型
+
+| 类型 | 说明 |
+|------|------|
+| `Result` | `{ .matched: []const u8, .rest: []const u8 }` — 匹配结果与剩余输入 |
+| `ResultT(T)` | `{ .matched: []const u8, .value: T, .rest: []const u8 }` — 带类型转换的匹配结果 |
+| `Parser` | `*const fn ([]const u8) Error!Result` — 解析器函数签名 |
+| `Error` | `error{ ParseError, OutOfMemory }` — 解析错误类型 |
+
+### 基础解析器
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `tag` | `comptime str: []const u8` | 精确匹配字符串字面量 |
+| `char` | `comptime c: u8` | 匹配单个字符 |
+| `satisfy` | `comptime pred: *const fn (u8) bool` | 匹配满足谓词的字符 |
+| `any` | 运行时 | 匹配任意单个字符 |
+| `eof` | 运行时 | 匹配输入末尾 |
+
+### 组合子
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `seq` | `comptime parsers: anytype` | 顺序组合 — 依次匹配所有解析器 |
+| `choice` | `comptime parsers: anytype` | 有序选择 — 首个匹配即返回 |
+| `many` | `comptime parser: anytype` | 零次或多次匹配（含无限循环保护） |
+| `many1` | `comptime parser: anytype` | 一次或多次匹配（含无限循环保护） |
+| `opt` | `comptime parser: anytype` | 可选匹配（零次或一次） |
+| `andp` | `comptime parser: anytype` | 正向前瞻 — 断言匹配但不消耗输入 |
+| `notp` | `comptime parser: anytype` | 负向前瞻 — 断言不匹配，不消耗输入 |
+| `map` | `comptime parser, T, f` | 将匹配文本转换为类型化值 |
+| `between` | `comptime open, parser, close` | 用开闭定界符包裹解析器 |
+| `sepBy1` | `comptime parser, sep` | 一个或多个由分隔符分隔的元素（含无限循环保护） |
+
+### 预定义解析器
+
+| 名称 | 说明 |
+|------|------|
+| `digit` | 匹配 `'0'`-`'9'` |
+| `alpha` | 匹配 `'a'`-`'z'` 或 `'A'`-`'Z'` |
+| `alnum` | 匹配字母或数字 |
+| `space` | 匹配空格、制表符、换行符、回车符、垂直制表符、换页符 |
+| `spaces` | 匹配零个或多个空白字符 |
+| `lower` | 匹配 `'a'`-`'z'` |
+| `upper` | 匹配 `'A'`-`'Z'` |
+| `hexDigit` | 匹配 `'0'`-`'9'`、`'a'`-`'f'` 或 `'A'`-`'F'` |
+
+### 字符谓词
+
+| 函数 | 说明 |
+|------|------|
+| `isDigit` | `c >= '0' and c <= '9'` |
+| `isAlpha` | 小写或大写字母 |
+| `isAlnum` | 字母或数字 |
+| `isSpace` | 空格、制表符、换行符、回车符、垂直制表符（`\x0b`）、换页符（`\x0c`） |
+| `isLower` | 小写字母 |
+| `isUpper` | 大写字母 |
+| `isHexDigit` | 十进制数字或 `a`-`f`/`A`-`F` |
+
+## 示例
+
+### 整数字面量
+
+```zig
+const p = comptime peg.seq(.{ peg.opt(peg.char('-')), peg.many1(peg.digit) });
+const r1 = try p("123");    // r1.matched == "123"
+const r2 = try p("-456");   // r2.matched == "-456"
+```
+
+### 引号字符串
+
+```zig
+const p = comptime peg.between(
+    peg.char('"'),
+    peg.many(peg.satisfy(struct {
+        pub fn p(c: u8) bool { return c != '"'; }
+    }.p)),
+    peg.char('"'),
+);
+const r = try p("\"hello\" world"); // r.matched == "\"hello\""
+```
+
+### 逗号分隔的数字
+
+```zig
+const p = comptime peg.sepBy1(peg.many1(peg.digit), peg.char(','));
+const r = try p("1,23,456"); // r.matched == "1,23,456"
+```
+
+### 值类型转换
+
+```zig
+const parseIntSafe = struct {
+    pub fn f(s: []const u8) peg.Error!i64 {
+        return std.fmt.parseInt(i64, s, 10) catch peg.Error.ParseError;
+    }
+}.f;
+const p = peg.map(peg.many1(peg.digit), peg.Error!i64, parseIntSafe);
+const r = try p("123abc"); // try r.value == 123, r.matched == "123"
+```
+
+### 十六进制颜色码
+
+```zig
+const p = comptime peg.seq(.{
+    peg.char('#'),
+    peg.hexDigit, peg.hexDigit, peg.hexDigit,
+    peg.hexDigit, peg.hexDigit, peg.hexDigit,
+});
+const r = try p("#a1B2c3 rest"); // r.matched == "#a1B2c3"
+```
+
+### 标识符
+
+```zig
+const p = seq(.{ peg.alpha, peg.many(peg.alnum) });
+const r = try p("foo123 = 42"); // r.matched == "foo123", r.rest == " = 42"
+```
+
+### 括号表达式
+
+```zig
+const p = comptime peg.between(
+    peg.char('('),
+    peg.many1(peg.choice(.{ peg.digit, peg.alpha, peg.space })),
+    peg.char(')'),
+);
+const r = try p("(a b c) rest"); // r.matched == "(a b c)"
+```
+
+### 邮箱格式
+
+```zig
+const local_char = comptime peg.choice(.{ peg.alnum, peg.char('.'), peg.char('_'), peg.char('-') });
+const domain_char = comptime peg.choice(.{ peg.alnum, peg.char('.') });
+const p = comptime peg.seq(.{ peg.many1(local_char), peg.char('@'), peg.many1(domain_char) });
+const r = try p("user.name@example.com rest"); // r.matched == "user.name@example.com"
+```
+
+## 设计决策
+
+- **编译期优先**：所有组合子要求编译期已知的解析器，实现完全内联和零成本抽象。
+- **无限循环保护**：`many`/`many1`/`sepBy1` 检测解析器成功但未消耗输入的情况并自动退出循环。
+- **错误传播**：`OutOfMemory` 始终向上传播；仅 `ParseError` 被 choice/optional 等组合子捕获。
+- **类型安全组合**：`choice`/`opt` 构造新的 `Result` 值，确保与 `map` 产生的 `ResultT(T)` 解析器兼容。
+- **零分配**：纯解析，无堆分配 — 所有结果均为原始输入的切片。
+
+## Zig 版本
+
+需要 Zig 0.16.0+。
