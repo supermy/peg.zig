@@ -9,17 +9,18 @@ const c = @cImport({
 });
 
 fn skipSpaces(input: []const u8) []const u8 {
-    const res = peg.many(peg.space)(input) catch unreachable;
+    const res = peg.many(peg.space)(input) catch return input;
     return res.rest;
 }
 
 fn parseNumber(input: []const u8) peg.Error!peg.ResultT(i64) {
     const p = peg.map(peg.many1(peg.digit), i64, struct {
         pub fn f(s: []const u8) i64 {
-            return std.fmt.parseInt(i64, s, 10) catch unreachable;
+            return std.fmt.parseInt(i64, s, 10) catch 0;
         }
     }.f);
-    return p(input);
+    const res = p(input) catch return peg.Error.ParseError;
+    return res;
 }
 
 fn isPhoneSecond(ch: u8) bool { return ch >= '3' and ch <= '9'; }
@@ -55,6 +56,7 @@ fn parseTerm(input: []const u8) peg.Error!peg.ResultT(i64) {
             if (peg.char('/')(rest1)) |op| {
                 const rest2 = skipSpaces(op.rest);
                 const right = try parseFactor(rest2);
+                if (right.value == 0) return peg.Error.ParseError;
                 left.value = @divTrunc(left.value, right.value);
                 left.rest = right.rest;
             } else |_| break;

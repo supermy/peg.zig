@@ -61,11 +61,13 @@ pub fn parseUrl(allocator: std.mem.Allocator, input: []const u8) !UrlParts {
     // Simple extraction by scanning for delimiters
     const after_scheme = std.mem.indexOf(u8, input, "://") orelse return error.ParseError;
     parts.scheme = try allocator.dupe(u8, input[0..after_scheme]);
+    errdefer allocator.free(parts.scheme);
 
     const after_host_start = after_scheme + 3;
     var end = after_host_start;
     while (end < input.len and input[end] != '/' and input[end] != '?' and input[end] != '#') end += 1;
     parts.host = try allocator.dupe(u8, input[after_host_start..end]);
+    errdefer allocator.free(parts.host);
 
     if (end < input.len and input[end] == '/') {
         const path_start = end;

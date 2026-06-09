@@ -10,6 +10,7 @@ fn readFileC(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     defer _ = c.fclose(file);
     _ = c.fseek(file, 0, c.SEEK_END);
     const size = c.ftell(file);
+    if (size < 0) return error.ReadFailed;
     _ = c.fseek(file, 0, c.SEEK_SET);
     const buf = try allocator.alloc(u8, @intCast(size));
     const read_size = c.fread(buf.ptr, 1, @intCast(size), file);

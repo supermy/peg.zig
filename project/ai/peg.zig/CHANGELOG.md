@@ -1,12 +1,28 @@
-# Changelog
+# 变更日志
 
-All notable changes to this project will be documented in this file.
+本文件记录项目的所有重要变更。
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+
+## [0.7.0] - 2026-06-09
+
+### 修复
+
+- **除零未定义行为**：`parseTerm` 中 `@divTrunc` 前添加 `right.value == 0` 检查，除零现在返回 `ParseError` 而非 UB
+- **`catch unreachable` 替换**：`skipSpaces` 和 `parseNumber` 中的 `catch unreachable` 替换为安全的错误处理
+- **PEG 验证部分匹配**：`json-validate` 所有字段验证现在检查 `res.rest.len == 0`，确保完整消费输入（如 `"13800138000extra"` 不再通过 phone 验证）
+- **JSON 字符串转义**：`stringifyPretty`/`stringifyMinify` 中字符串值现在正确转义 `\`、`"`、`\n`、`\r`、`\t` 及控制字符
+- **CSV 列顺序错位**：`toCsv` 以第一个对象的 key 列表为基准，后续行按名取值，确保列顺序一致
+- **parseUrl 内存泄漏**：`parseUrl` 中级联 `dupe` 添加 `errdefer` 释放，防止后续分配失败时泄漏前面已分配的内存
+- **ftell 负值**：`readFileC` 和 `runFile` 中 `c.ftell` 返回负值时正确返回错误，避免 `@intCast` 对负值的 UB
+
+### 变更
+
+- CHANGELOG.md 改为中文
 
 ## [0.6.0] - 2026-06-09
 
-### Added
+### 新增
 
 - oschina 工具支持 (`src/oschina_tools.zig`)：
   - `uuid`：UUID 格式验证（PEG 解析 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）
@@ -23,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `refactor`：重构建议，检查长行/std.debug.print/变量命名
 - `json-validate` 输出格式改进：返回 JSON 对象，每个字段包含 `pass`（true/false）和 `errmsg`（错误信息）
 
-### Changed
+### 变更
 
 - CLI 命令扩展至 25 个
 - Server 支持文法扩展至 21 种
@@ -31,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.5.0] - 2026-06-09
 
-### Added
+### 新增
 
 - JSON 工具 (`src/json_tool.zig`)：美化 (`prettify`)、压缩 (`minify`)、转 CSV (`toCsv`)、字段验证 (`validate`)
 - SQL 格式化工具 (`src/sql_tool.zig`)：基于关键字识别的简单 SQL 美化
@@ -42,14 +58,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - JSON 工具测试：11 个测试（覆盖美化、压缩、CSV 转换、7 种字段验证及错误场景）
 - SQL 工具测试：2 个测试（SELECT 和 INSERT 格式化）
 
-### Changed
+### 变更
 
 - CLI 命令列表扩展至 17 个命令
 - Server 支持文法扩展至 16 种
 
 ## [0.4.0] - 2026-06-09
 
-### Added
+### 新增
 
 - CLI 工具 `peg`：支持 `expr`、`ident`、`int`、`email`、`hex`、`file`、`help` 命令
 - NNG 服务端 `peg-server`：基于 req/rep 模式，支持 `EXPR`、`IDENT`、`INT`、`EMAIL`、`HEX` 文法解析
@@ -58,7 +74,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Server 测试用例（`server_main.zig`）：`handleRequest` 的 8 个测试（覆盖全部文法和错误场景）
 - `build.zig` 支持 CLI 和 Server 的可执行文件构建与测试
 
-### Fixed
+### 修复
 
 - Zig 0.16 `std.process.Init` API 适配：`main` 函数参数改为 `std.process.Init`
 - Zig 0.16 `std.process.Args` 类型变更：`[:0]const u8` 改为 `[*:0]const u8`
@@ -68,52 +84,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.3.0] - 2026-06-09
 
-### Added
+### 新增
 
-- `isHexDigit` predicate: matches `0-9`, `a-f`, `A-F`
-- `hexDigit` predefined parser using `isHexDigit`
-- `hexDigit` unit test with negative cases (rejects `g`-`z`/`G`-`Z`)
-- `isSpace` now covers vertical tab (`\x0b`) and form feed (`\x0c`), consistent with C/POSIX `isspace()`
-- `sepBy1` no-progress regression test
-- Hex color scenario test now rejects non-hex characters (`#gHzzzz`)
+- `isHexDigit` 谓词：匹配 `0-9`、`a-f`、`A-F`
+- `hexDigit` 预定义解析器，使用 `isHexDigit`
+- `hexDigit` 单元测试，包含否定用例（拒绝 `g`-`z`/`G`-`Z`）
+- `isSpace` 现在覆盖垂直制表符（`\x0b`）和换页符（`\x0c`），与 C/POSIX `isspace()` 一致
+- `sepBy1` 无进度回归测试
+- 十六进制颜色场景测试现在拒绝非十六进制字符（`#gHzzzz`）
 
-### Fixed
+### 修复
 
-- **`sepBy1` infinite loop**: Added no-progress detection (`res.rest.len == rest.len`) to prevent infinite loops with zero-width parsers, consistent with `many`/`many1`
-- **`choice`/`opt` type incompatibility with `map`**: Changed from `return res` to `return Result{ .matched = res.matched, .rest = res.rest }`, ensuring all combinators can accept `map`-produced `ResultT(T)` parsers
-- **`map` test `catch unreachable`**: Replaced with safe error propagation pattern (`catch return Error.ParseError`) to avoid promoting UB in example code
-- **Hex color test semantic error**: Replaced `satisfy(isLower)`/`satisfy(isUpper)` with `hexDigit` to correctly reject non-hex letters
+- **`sepBy1` 死循环**：添加无进度检测（`res.rest.len == rest.len`），防止零宽度解析器导致无限循环，与 `many`/`many1` 行为一致
+- **`choice`/`opt` 与 `map` 类型不兼容**：将 `return res` 改为 `return Result{ .matched = res.matched, .rest = res.rest }`，确保所有组合子可以接受 `map` 产生的 `ResultT(T)` 解析器
+- **`map` 测试中的 `catch unreachable`**：替换为安全的错误传播模式（`catch return Error.ParseError`），避免在示例代码中引入未定义行为
+- **十六进制颜色测试语义错误**：将 `satisfy(isLower)`/`satisfy(isUpper)` 替换为 `hexDigit`，正确拒绝非十六进制字母
 
 ## [0.2.0] - 2026-06-09
 
-### Added
+### 新增
 
-- `between(open, parser, close)` combinator for delimited parsing
-- `sepBy1(parser, sep)` combinator for separated repetition
-- `ResultT(T)` now includes `.matched` field for composability with `seq`
-- Predefined parser unit tests: `digit`, `alpha`, `alnum`, `space`, `spaces`, `lower`, `upper`
-- Boundary tests for primitives: empty input, no-match cases
-- Combinator edge case tests: empty `seq`, `choice` all-fail, `many`/`many1` no-progress loop protection
-- 11 real-world scenario tests: integer literal, quoted string, identifier, comma-separated numbers, parenthesized expression, whitespace skipping, hex color code, email-like pattern, nested many
-- `build.zig` build script with `zig build test` support (Zig 0.16 API)
+- `between(open, parser, close)` 组合子，用于定界解析
+- `sepBy1(parser, sep)` 组合子，用于分隔重复
+- `ResultT(T)` 现在包含 `.matched` 字段，可与 `seq` 组合
+- 预定义解析器单元测试：`digit`、`alpha`、`alnum`、`space`、`spaces`、`lower`、`upper`
+- 原语边界测试：空输入、不匹配用例
+- 组合子边界测试：空 `seq`、`choice` 全部失败、`many`/`many1` 无进度循环保护
+- 11 个实际场景测试：整数字面量、带引号字符串、标识符、逗号分隔数字、括号表达式、空白跳过、十六进制颜色码、类邮箱模式、嵌套 many
+- `build.zig` 构建脚本，支持 `zig build test`（Zig 0.16 API）
 
-### Fixed
+### 修复
 
-- **`many`/`many1` infinite loop**: Added no-progress detection (`new_rest.len == rest.len`) to prevent infinite loops when a parser succeeds without consuming input (e.g., `andp`)
-- **`choice` swallowing `OutOfMemory`**: `OutOfMemory` is now propagated instead of being silently caught alongside `ParseError`
-- **`notp` swallowing `OutOfMemory`**: Same fix as `choice` — `OutOfMemory` is propagated, only `ParseError` is treated as expected failure
-- **`opt` swallowing `OutOfMemory`**: `OutOfMemory` is now propagated; only `ParseError` triggers the optional fallback
-- **`many`/`many1` swallowing `OutOfMemory`**: Loop body now discriminates `ParseError` (break) from `OutOfMemory` (return)
-- **`sepBy1` swallowing `OutOfMemory`**: Both `sep` and `parser` errors are now discriminated; `OutOfMemory` propagates
-- **`sepBy1` pointer arithmetic**: Replaced `after_sep.ptr - input.ptr` with incremental `total_len +=` to avoid potential UB from non-co-sourced slices
+- **`many`/`many1` 死循环**：添加无进度检测（`new_rest.len == rest.len`），防止解析器成功但不消耗输入时（如 `andp`）导致无限循环
+- **`choice` 吞没 `OutOfMemory`**：`OutOfMemory` 现在被正确传播，而非与 `ParseError` 一起被静默捕获
+- **`notp` 吞没 `OutOfMemory`**：与 `choice` 相同的修复——`OutOfMemory` 被传播，仅 `ParseError` 被视为预期失败
+- **`opt` 吞没 `OutOfMemory`**：`OutOfMemory` 现在被传播；仅 `ParseError` 触发可选回退
+- **`many`/`many1` 吞没 `OutOfMemory`**：循环体现在区分 `ParseError`（跳出循环）和 `OutOfMemory`（返回错误）
+- **`sepBy1` 吞没 `OutOfMemory`**：`sep` 和 `parser` 的错误现在都被区分；`OutOfMemory` 正确传播
+- **`sepBy1` 指针运算**：将 `after_sep.ptr - input.ptr` 替换为增量 `total_len +=`，避免非同源切片的潜在未定义行为
 
 ## [0.1.0] - 2026-06-09
 
-### Added
+### 新增
 
-- Core primitive parsers: `tag`, `char`, `satisfy`, `any`, `eof`
-- Combinators: `seq`, `choice`, `many`, `many1`, `opt`, `andp`, `notp`, `map`
-- Predefined parsers: `digit`, `alpha`, `alnum`, `space`, `spaces`, `lower`, `upper`
-- Character predicates: `isDigit`, `isAlpha`, `isAlnum`, `isSpace`, `isLower`, `isUpper`
-- Result types: `Result`, `ResultT(T)`
-- 21 initial unit tests
+- 核心原语解析器：`tag`、`char`、`satisfy`、`any`、`eof`
+- 组合子：`seq`、`choice`、`many`、`many1`、`opt`、`andp`、`notp`、`map`
+- 预定义解析器：`digit`、`alpha`、`alnum`、`space`、`spaces`、`lower`、`upper`
+- 字符谓词：`isDigit`、`isAlpha`、`isAlnum`、`isSpace`、`isLower`、`isUpper`
+- 结果类型：`Result`、`ResultT(T)`
+- 21 个初始单元测试

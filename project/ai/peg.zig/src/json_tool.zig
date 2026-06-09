@@ -55,25 +55,27 @@ pub fn toCsv(allocator: std.mem.Allocator, input: []const u8) ![]const u8 {
     const first = arr.items[0];
     if (first != .object) return JsonError.NotArray;
 
+    // Collect keys from first object to establish column order
+    var keys = std.array_list.AlignedManaged([]const u8, null).init(allocator);
+    defer keys.deinit();
+
     var first_it = first.object.iterator();
     var first_col: usize = 0;
     while (first_it.next()) |entry| {
         if (first_col > 0) try buf.append(',');
         try writeCsvField(&buf, entry.key_ptr.*);
+        try keys.append(entry.key_ptr.*);
         first_col += 1;
     }
     try buf.append('\n');
 
-    // Extract rows
+    // Extract rows using first object's key order
     for (arr.items) |item| {
         if (item != .object) continue;
-        var col: usize = 0;
-        var it = item.object.iterator();
-        while (it.next()) |entry| {
+        for (keys.items, 0..) |key, col| {
             if (col > 0) try buf.append(',');
-            const val = entry.value_ptr.*;
+            const val = item.object.get(key) orelse json.Value.null;
             try writeJsonValueCsv(&buf, val);
-            col += 1;
         }
         try buf.append('\n');
     }
@@ -130,29 +132,34 @@ fn validateField(key: []const u8, val: json.Value) ?[]const u8 {
     if (std.mem.eql(u8, key, "phone")) {
         if (val != .string) return "phone must be string";
         const p = comptime peg.seq(.{ peg.char('1'), peg.satisfy(isPhoneSecond), peg.manyN(peg.digit, 9) });
-        _ = p(val.string) catch return "Invalid phone format";
+        const res = p(val.string) catch return "Invalid phone format";
+        if (res.rest.len != 0) return "Invalid phone format";
         return null;
     } else if (std.mem.eql(u8, key, "email")) {
         if (val != .string) return "email must be string";
         const local_char = comptime peg.choice(.{ peg.alnum, peg.char('.'), peg.char('_'), peg.char('-'), peg.char('+') });
         const domain_char = comptime peg.choice(.{ peg.alnum, peg.char('.') });
         const p = comptime peg.seq(.{ peg.many1(local_char), peg.char('@'), peg.many1(domain_char) });
-        _ = p(val.string) catch return "Invalid email format";
+        const res = p(val.string) catch return "Invalid email format";
+        if (res.rest.len != 0) return "Invalid email format";
         return null;
     } else if (std.mem.eql(u8, key, "idcard")) {
         if (val != .string) return "idcard must be string";
         const p = comptime peg.seq(.{ peg.manyN(peg.digit, 17), peg.choice(.{ peg.digit, peg.char('X'), peg.char('x') }) });
-        _ = p(val.string) catch return "Invalid idcard format";
+        const res = p(val.string) catch return "Invalid idcard format";
+        if (res.rest.len != 0) return "Invalid idcard format";
         return null;
     } else if (std.mem.eql(u8, key, "url")) {
         if (val != .string) return "url must be string";
         const p = comptime peg.seq(.{ peg.tag("http"), peg.opt(peg.char('s')), peg.tag("://"), peg.many1(peg.satisfy(isUrlChar)) });
-        _ = p(val.string) catch return "Invalid url format";
+        const res = p(val.string) catch return "Invalid url format";
+        if (res.rest.len != 0) return "Invalid url format";
         return null;
     } else if (std.mem.eql(u8, key, "ipv4")) {
         if (val != .string) return "ipv4 must be string";
         const p = comptime peg.seq(.{ peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit) });
         const res = p(val.string) catch return "Invalid ipv4 format";
+        if (res.rest.len != 0) return "Invalid ipv4 format";
         var octet_it = std.mem.splitScalar(u8, res.matched, '.');
         while (octet_it.next()) |octet| {
             const v = std.fmt.parseInt(u16, octet, 10) catch return "Invalid ipv4 format";
@@ -163,6 +170,7 @@ fn validateField(key: []const u8, val: json.Value) ?[]const u8 {
         if (val != .string) return "date must be string";
         const p = comptime peg.seq(.{ peg.manyN(peg.digit, 4), peg.char('-'), peg.manyN(peg.digit, 2), peg.char('-'), peg.manyN(peg.digit, 2) });
         const res = p(val.string) catch return "Invalid date format";
+        if (res.rest.len != 0) return "Invalid date format";
         const month = std.fmt.parseInt(u16, res.matched[5..7], 10) catch return "Invalid date format";
         const day = std.fmt.parseInt(u16, res.matched[8..10], 10) catch return "Invalid date format";
         if (month < 1 or month > 12 or day < 1 or day > 31) return "Invalid date format";
@@ -170,7 +178,8 @@ fn validateField(key: []const u8, val: json.Value) ?[]const u8 {
     } else if (std.mem.eql(u8, key, "zip")) {
         if (val != .string) return "zip must be string";
         const p = comptime peg.manyN(peg.digit, 6);
-        _ = p(val.string) catch return "Invalid zip format";
+        const res = p(val.string) catch return "Invalid zip format";
+        if (res.rest.len != 0) return "Invalid zip format";
         return null;
     }
     return null;
@@ -180,6 +189,31 @@ fn isPhoneSecond(c: u8) bool { return c >= '3' and c <= '9'; }
 
 fn isUrlChar(c: u8) bool {
     return peg.isAlnum(c) or c == '.' or c == '-' or c == '_' or c == '/' or c == '?' or c == '&' or c == '=' or c == '%' or c == '+' or c == '#' or c == '@' or c == ':';
+}
+
+fn writeJsonString(buf: *std.array_list.AlignedManaged(u8, null), s: []const u8) !void {
+    try buf.append('"');
+    for (s) |c| {
+        switch (c) {
+            '\\' => try buf.appendSlice("\\\\"),
+            '"' => try buf.appendSlice("\\\""),
+            '\n' => try buf.appendSlice("\\n"),
+            '\r' => try buf.appendSlice("\\r"),
+            '\t' => try buf.appendSlice("\\t"),
+            else => {
+                if (c < 0x20) {
+                    try buf.appendSlice("\\u00");
+                    const hi: u8 = c >> 4;
+                    const lo: u8 = c & 0x0f;
+                    try buf.append(if (hi < 10) '0' + hi else 'a' + (hi - 10));
+                    try buf.append(if (lo < 10) '0' + lo else 'a' + (lo - 10));
+                } else {
+                    try buf.append(c);
+                }
+            },
+        }
+    }
+    try buf.append('"');
 }
 
 fn writeCsvField(buf: *std.array_list.AlignedManaged(u8, null), field: []const u8) !void {
@@ -210,11 +244,7 @@ fn stringifyPretty(val: json.Value, buf: *std.array_list.AlignedManaged(u8, null
         .integer => |i| try buf.print("{d}", .{i}),
         .float => |f| try buf.print("{d}", .{f}),
         .number_string => |s| try buf.appendSlice(s),
-        .string => |s| {
-            try buf.append('"');
-            try buf.appendSlice(s);
-            try buf.append('"');
-        },
+        .string => |s| try writeJsonString(buf, s),
         .array => |arr| {
             try buf.appendSlice("[\n");
             for (arr.items, 0..) |item, i| {
@@ -233,9 +263,8 @@ fn stringifyPretty(val: json.Value, buf: *std.array_list.AlignedManaged(u8, null
             const len = obj.count();
             while (it.next()) |entry| {
                 for (0..indent + 1) |_| try buf.appendSlice(spaces);
-                try buf.append('"');
-                try buf.appendSlice(entry.key_ptr.*);
-                try buf.appendSlice("\": ");
+                try writeJsonString(buf, entry.key_ptr.*);
+                try buf.appendSlice(": ");
                 try stringifyPretty(entry.value_ptr.*, buf, indent + 1);
                 if (i < len - 1) try buf.append(',');
                 try buf.append('\n');
@@ -254,11 +283,7 @@ fn stringifyMinify(val: json.Value, buf: *std.array_list.AlignedManaged(u8, null
         .integer => |i| try buf.print("{d}", .{i}),
         .float => |f| try buf.print("{d}", .{f}),
         .number_string => |s| try buf.appendSlice(s),
-        .string => |s| {
-            try buf.append('"');
-            try buf.appendSlice(s);
-            try buf.append('"');
-        },
+        .string => |s| try writeJsonString(buf, s),
         .array => |arr| {
             try buf.append('[');
             for (arr.items, 0..) |item, i| {
@@ -273,9 +298,8 @@ fn stringifyMinify(val: json.Value, buf: *std.array_list.AlignedManaged(u8, null
             var i: usize = 0;
             const len = obj.count();
             while (it.next()) |entry| {
-                try buf.append('"');
-                try buf.appendSlice(entry.key_ptr.*);
-                try buf.appendSlice("\":");
+                try writeJsonString(buf, entry.key_ptr.*);
+                try buf.appendSlice(":");
                 try stringifyMinify(entry.value_ptr.*, buf);
                 if (i < len - 1) try buf.append(',');
                 i += 1;

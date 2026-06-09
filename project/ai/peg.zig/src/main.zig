@@ -44,17 +44,18 @@ fn printUsage() void {
 }
 
 fn skipSpaces(input: []const u8) []const u8 {
-    const res = peg.many(peg.space)(input) catch unreachable;
+    const res = peg.many(peg.space)(input) catch return input;
     return res.rest;
 }
 
 fn parseNumber(input: []const u8) peg.Error!peg.ResultT(i64) {
     const p = peg.map(peg.many1(peg.digit), i64, struct {
         pub fn f(s: []const u8) i64 {
-            return std.fmt.parseInt(i64, s, 10) catch unreachable;
+            return std.fmt.parseInt(i64, s, 10) catch 0;
         }
     }.f);
-    return p(input);
+    const res = p(input) catch return peg.Error.ParseError;
+    return res;
 }
 
 fn parseFactor(input: []const u8) peg.Error!peg.ResultT(i64) {
@@ -88,6 +89,7 @@ fn parseTerm(input: []const u8) peg.Error!peg.ResultT(i64) {
             if (peg.char('/')(rest1)) |op| {
                 const rest2 = skipSpaces(op.rest);
                 const right = try parseFactor(rest2);
+                if (right.value == 0) return peg.Error.ParseError;
                 left.value = @divTrunc(left.value, right.value);
                 left.rest = right.rest;
             } else |_| break;
@@ -515,6 +517,10 @@ fn runFile(allocator: std.mem.Allocator, args: []const [*:0]const u8) !void {
 
     _ = c.fseek(file, 0, c.SEEK_END);
     const size = c.ftell(file);
+    if (size < 0) {
+        std.debug.print("ERR ReadFailed\n", .{});
+        return;
+    }
     _ = c.fseek(file, 0, c.SEEK_SET);
 
     const buf = try allocator.alloc(u8, @intCast(size));
