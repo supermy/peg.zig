@@ -135,11 +135,21 @@ pub const TextStats = struct {
 
 /// Validate URL format (basic check)
 pub fn validateUrl(input: []const u8) bool {
-    var fba = std.heap.FixedBufferAllocator.init(&[_]u8{0} ** 1);
-    const alloc = fba.allocator();
-    const parts = parseUrl(alloc, input) catch return false;
-    defer parts.deinit(alloc);
-    return true;
+    // Use PEG-based validation without memory allocation
+    const scheme_char = comptime peg.choice(.{ peg.alpha, peg.char('+'), peg.char('-'), peg.char('.') });
+    const host_char = comptime peg.choice(.{ peg.alnum, peg.char('.'), peg.char('-'), peg.char(':') });
+    const path_char = comptime peg.choice(.{ peg.alnum, peg.char('/'), peg.char('.'), peg.char('-'), peg.char('_'), peg.char('~') });
+    const query_char = comptime peg.choice(.{ peg.alnum, peg.char('&'), peg.char('='), peg.char('?') });
+
+    const p = comptime peg.seq(.{
+        peg.many1(scheme_char), peg.tag("://"),
+        peg.many1(host_char),
+        peg.opt(peg.seq(.{ peg.char('/'), peg.many1(path_char) })),
+        peg.opt(peg.seq(.{ peg.char('?'), peg.many1(query_char) })),
+        peg.opt(peg.seq(.{ peg.char('#'), peg.many1(path_char) })),
+    });
+    const res = p(input) catch return false;
+    return res.rest.len == 0;
 }
 
 fn isHexLower(c: u8) bool { return c >= 'a' and c <= 'f'; }

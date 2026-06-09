@@ -181,7 +181,44 @@ fn cloneValue(allocator: std.mem.Allocator, val: json.Value) !json.Value {
         .float => |f| return json.Value{ .float = f },
         .number_string => |s| return json.Value{ .number_string = try allocator.dupe(u8, s) },
         .string => |s| return json.Value{ .string = try allocator.dupe(u8, s) },
-        else => return val,
+        .array => |arr| {
+            var new_arr = json.Array.initCapacity(allocator, arr.items.len) catch return val;
+            for (arr.items) |item| {
+                new_arr.appendAssumeCapacity(try cloneValue(allocator, item));
+            }
+            return json.Value{ .array = new_arr };
+        },
+        .object => |obj| {
+            var new_obj: json.ObjectMap = .empty;
+            var it = obj.iterator();
+            while (it.next()) |entry| {
+                try new_obj.put(allocator, try allocator.dupe(u8, entry.key_ptr.*), try cloneValue(allocator, entry.value_ptr.*));
+            }
+            return json.Value{ .object = new_obj };
+        },
+    }
+}
+
+fn writeJsonStringContent(buf: *std.array_list.AlignedManaged(u8, null), s: []const u8) !void {
+    for (s) |c| {
+        switch (c) {
+            '\\' => try buf.appendSlice("\\\\"),
+            '"' => try buf.appendSlice("\\\""),
+            '\n' => try buf.appendSlice("\\n"),
+            '\r' => try buf.appendSlice("\\r"),
+            '\t' => try buf.appendSlice("\\t"),
+            else => {
+                if (c < 0x20) {
+                    try buf.appendSlice("\\u00");
+                    const hi: u8 = c >> 4;
+                    const lo: u8 = c & 0x0f;
+                    try buf.append(if (hi < 10) '0' + hi else 'a' + (hi - 10));
+                    try buf.append(if (lo < 10) '0' + lo else 'a' + (lo - 10));
+                } else {
+                    try buf.append(c);
+                }
+            },
+        }
     }
 }
 
@@ -191,15 +228,21 @@ fn stringifyValue(val: json.Value, buf: *std.array_list.AlignedManaged(u8, null)
         .bool => |b| try buf.appendSlice(if (b) "true" else "false"),
         .integer => |i| try buf.print("{d}", .{i}),
         .float => |f| try buf.print("{d}", .{f}),
-        .number_string => |s| { try buf.append('"'); try buf.appendSlice(s); try buf.append('"'); },
-        .string => |s| { try buf.append('"'); try buf.appendSlice(s); try buf.append('"'); },
+        .number_string => |s| try buf.appendSlice(s),
+        .string => |s| {
+            try buf.append('"');
+            try writeJsonStringContent(buf, s);
+            try buf.append('"');
+        },
         .object => |obj| {
             try buf.append('{');
             var it = obj.iterator();
             var i: usize = 0;
             const len = obj.count();
             while (it.next()) |entry| {
-                try buf.append('"'); try buf.appendSlice(entry.key_ptr.*); try buf.appendSlice("\":");
+                try buf.append('"');
+                try writeJsonStringContent(buf, entry.key_ptr.*);
+                try buf.appendSlice("\":");
                 try stringifyValue(entry.value_ptr.*, buf);
                 if (i < len - 1) try buf.append(',');
                 i += 1;

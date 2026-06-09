@@ -9,10 +9,9 @@ pub const JsonError = error{
 };
 
 /// Parse JSON string into std.json.Value
-pub fn parse(allocator: std.mem.Allocator, input: []const u8) !json.Value {
-    const parsed = try json.parseFromSlice(json.Value, allocator, input, .{});
-    defer parsed.deinit();
-    return parsed.value;
+/// Caller must call deinit() on the returned Parsed(Value) when done
+pub fn parse(allocator: std.mem.Allocator, input: []const u8) !json.Parsed(json.Value) {
+    return try json.parseFromSlice(json.Value, allocator, input, .{});
 }
 
 /// Pretty-print JSON with indentation

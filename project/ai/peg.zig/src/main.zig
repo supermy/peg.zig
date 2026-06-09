@@ -50,7 +50,10 @@ fn parseNumber(input: []const u8) peg.Error!peg.ResultT(i64) {
             return std.fmt.parseInt(i64, s, 10) catch 0;
         }
     }.f);
-    const res = p(input) catch return peg.Error.ParseError;
+    const res = p(input) catch |err| {
+        if (err == peg.Error.OutOfMemory) return peg.Error.OutOfMemory;
+        return peg.Error.ParseError;
+    };
     return res;
 }
 

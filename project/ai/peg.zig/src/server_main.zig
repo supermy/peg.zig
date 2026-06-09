@@ -19,7 +19,10 @@ fn parseNumber(input: []const u8) peg.Error!peg.ResultT(i64) {
             return std.fmt.parseInt(i64, s, 10) catch 0;
         }
     }.f);
-    const res = p(input) catch return peg.Error.ParseError;
+    const res = p(input) catch |err| {
+        if (err == peg.Error.OutOfMemory) return peg.Error.OutOfMemory;
+        return peg.Error.ParseError;
+    };
     return res;
 }
 
@@ -86,45 +89,48 @@ fn parseExpr(input: []const u8) peg.Error!peg.ResultT(i64) {
     return left;
 }
 
-fn handleRequest(input: []const u8, response_buf: []u8) []const u8 {
+fn handleRequest(input: []const u8, allocator: std.mem.Allocator) []const u8 {
     var it = std.mem.splitScalar(u8, input, ' ');
     const grammar = it.next() orelse return "ERR MissingGrammar";
     if (grammar.len == 0) return "ERR MissingGrammar";
     const rest = it.rest();
 
+    // For simple responses, use fixed buffer; for large responses, use dynamic allocation
+    var fixed_buf: [4096]u8 = undefined;
+
     if (std.mem.eql(u8, grammar, "EXPR")) {
         const result = parseExpr(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {d}", .{result.value}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {d}", .{result.value}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "IDENT")) {
         const p = peg.seq(.{ peg.alpha, peg.many(peg.alnum) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "INT")) {
         const p = peg.seq(.{ peg.opt(peg.char('-')), peg.many1(peg.digit) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "EMAIL")) {
         const local_char = comptime peg.choice(.{ peg.alnum, peg.char('.'), peg.char('_'), peg.char('-'), peg.char('+') });
         const domain_char = comptime peg.choice(.{ peg.alnum, peg.char('.') });
         const p = comptime peg.seq(.{ peg.many1(local_char), peg.char('@'), peg.many1(domain_char) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "HEX")) {
         const p = comptime peg.seq(.{ peg.char('#'), peg.hexDigit, peg.hexDigit, peg.hexDigit, peg.hexDigit, peg.hexDigit, peg.hexDigit });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "PHONE")) {
         const p = comptime peg.seq(.{ peg.char('1'), peg.satisfy(isPhoneSecond), peg.manyN(peg.digit, 9) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "IDCARD")) {
         const p = comptime peg.seq(.{ peg.manyN(peg.digit, 17), peg.choice(.{ peg.digit, peg.char('X'), peg.char('x') }) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "URL")) {
         const p = comptime peg.seq(.{ peg.tag("http"), peg.opt(peg.char('s')), peg.tag("://"), peg.many1(peg.satisfy(isUrlChar)) });
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "IPV4")) {
         const p = comptime peg.seq(.{ peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit), peg.char('.'), peg.many1(peg.digit) });
         const res = p(rest) catch return "ERR ParseError";
@@ -133,48 +139,48 @@ fn handleRequest(input: []const u8, response_buf: []u8) []const u8 {
             const val = std.fmt.parseInt(u16, octet, 10) catch return "ERR ParseError";
             if (val > 255) return "ERR ParseError";
         }
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "DATE")) {
         const p = comptime peg.seq(.{ peg.manyN(peg.digit, 4), peg.char('-'), peg.manyN(peg.digit, 2), peg.char('-'), peg.manyN(peg.digit, 2) });
         const res = p(rest) catch return "ERR ParseError";
         const month = std.fmt.parseInt(u16, res.matched[5..7], 10) catch return "ERR ParseError";
         const day = std.fmt.parseInt(u16, res.matched[8..10], 10) catch return "ERR ParseError";
         if (month < 1 or month > 12 or day < 1 or day > 31) return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "ZIP")) {
         const p = comptime peg.manyN(peg.digit, 6);
         const res = p(rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{res.matched}) catch return "ERR Format";
     } else if (std.mem.eql(u8, grammar, "JSON-FMT")) {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const allocator = arena.allocator();
-        const out = json_tool.prettify(allocator, rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{out}) catch return "ERR Format";
+        const aa = arena.allocator();
+        const out = json_tool.prettify(aa, rest) catch return "ERR ParseError";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{out}) catch "ERR Format";
     } else if (std.mem.eql(u8, grammar, "JSON-MIN")) {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const allocator = arena.allocator();
-        const out = json_tool.minify(allocator, rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{out}) catch return "ERR Format";
+        const aa = arena.allocator();
+        const out = json_tool.minify(aa, rest) catch return "ERR ParseError";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{out}) catch "ERR Format";
     } else if (std.mem.eql(u8, grammar, "JSON-CSV")) {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const allocator = arena.allocator();
-        const out = json_tool.toCsv(allocator, rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{out}) catch return "ERR Format";
+        const aa = arena.allocator();
+        const out = json_tool.toCsv(aa, rest) catch return "ERR ParseError";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{out}) catch "ERR Format";
     } else if (std.mem.eql(u8, grammar, "JSON-VALIDATE")) {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const allocator = arena.allocator();
-        const out = json_tool.validate(allocator, rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{out}) catch return "ERR Format";
+        const aa = arena.allocator();
+        const out = json_tool.validate(aa, rest) catch return "ERR ParseError";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{out}) catch "ERR Format";
     } else if (std.mem.eql(u8, grammar, "SQL-FMT")) {
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
-        const allocator = arena.allocator();
-        const out = sql_tool.formatSql(allocator, rest) catch return "ERR ParseError";
-        return std.fmt.bufPrint(response_buf, "OK {s}", .{out}) catch return "ERR Format";
+        const aa = arena.allocator();
+        const out = sql_tool.formatSql(aa, rest) catch return "ERR ParseError";
+        return std.fmt.bufPrint(&fixed_buf, "OK {s}", .{out}) catch "ERR Format";
     }
 
     return "ERR UnknownGrammar";
@@ -200,7 +206,7 @@ pub fn main() !void {
     std.debug.print("Supported grammars: EXPR, IDENT, INT, EMAIL, HEX, PHONE, IDCARD, URL, IPV4, DATE, ZIP, JSON-FMT, JSON-MIN, JSON-CSV, JSON-VALIDATE, SQL-FMT\n", .{});
     std.debug.print("Press Ctrl+C to stop.\n", .{});
 
-    var response_buf: [1024]u8 = undefined;
+    const allocator = std.heap.page_allocator;
 
     while (true) {
         var buf: [*c]u8 = undefined;
@@ -214,7 +220,7 @@ pub fn main() !void {
         const request = buf[0..sz];
         std.debug.print("REQ: {s}\n", .{request});
 
-        const response = handleRequest(request, &response_buf);
+        const response = handleRequest(request, allocator);
         std.debug.print("RES: {s}\n", .{response});
 
         _ = c.nng_send(socket, @constCast(response.ptr), response.len, 0);
@@ -227,97 +233,81 @@ pub fn main() !void {
 // ============================================================
 
 test "handleRequest EXPR" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("EXPR 1 + 2 * 3", &buf);
+    const res = handleRequest("EXPR 1 + 2 * 3", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 7", res);
 }
 
 test "handleRequest IDENT" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("IDENT foo123", &buf);
+    const res = handleRequest("IDENT foo123", std.testing.allocator);
     try std.testing.expectEqualStrings("OK foo123", res);
 }
 
 test "handleRequest INT" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("INT -456", &buf);
+    const res = handleRequest("INT -456", std.testing.allocator);
     try std.testing.expectEqualStrings("OK -456", res);
 }
 
 test "handleRequest EMAIL" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("EMAIL user@example.com", &buf);
+    const res = handleRequest("EMAIL user@example.com", std.testing.allocator);
     try std.testing.expectEqualStrings("OK user@example.com", res);
 }
 
 test "handleRequest HEX" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("HEX #a1B2c3", &buf);
+    const res = handleRequest("HEX #a1B2c3", std.testing.allocator);
     try std.testing.expectEqualStrings("OK #a1B2c3", res);
 }
 
 test "handleRequest unknown grammar" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("UNKNOWN hello", &buf);
+    const res = handleRequest("UNKNOWN hello", std.testing.allocator);
     try std.testing.expectEqualStrings("ERR UnknownGrammar", res);
 }
 
 test "handleRequest missing grammar" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("", &buf);
+    const res = handleRequest("", std.testing.allocator);
     try std.testing.expectEqualStrings("ERR MissingGrammar", res);
 }
 
 test "handleRequest parse error" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("EXPR 1 + + 2", &buf);
+    const res = handleRequest("EXPR 1 + + 2", std.testing.allocator);
     try std.testing.expectEqualStrings("ERR ParseError", res);
 }
 
 test "handleRequest PHONE" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("PHONE 13800138000", &buf);
+    const res = handleRequest("PHONE 13800138000", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 13800138000", res);
 }
 
 test "handleRequest IDCARD" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("IDCARD 11010119900101123X", &buf);
+    const res = handleRequest("IDCARD 11010119900101123X", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 11010119900101123X", res);
 }
 
 test "handleRequest URL" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("URL https://example.com/path?q=1", &buf);
+    const res = handleRequest("URL https://example.com/path?q=1", std.testing.allocator);
     try std.testing.expectEqualStrings("OK https://example.com/path?q=1", res);
 }
 
 test "handleRequest IPV4" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("IPV4 192.168.1.1", &buf);
+    const res = handleRequest("IPV4 192.168.1.1", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 192.168.1.1", res);
 }
 
 test "handleRequest DATE" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("DATE 2024-06-09", &buf);
+    const res = handleRequest("DATE 2024-06-09", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 2024-06-09", res);
 }
 
 test "handleRequest ZIP" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("ZIP 100000", &buf);
+    const res = handleRequest("ZIP 100000", std.testing.allocator);
     try std.testing.expectEqualStrings("OK 100000", res);
 }
 
 test "handleRequest IPV4 out of range" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("IPV4 256.1.1.1", &buf);
+    const res = handleRequest("IPV4 256.1.1.1", std.testing.allocator);
     try std.testing.expectEqualStrings("ERR ParseError", res);
 }
 
 test "handleRequest DATE invalid month" {
-    var buf: [1024]u8 = undefined;
-    const res = handleRequest("DATE 2024-13-01", &buf);
+    const res = handleRequest("DATE 2024-13-01", std.testing.allocator);
     try std.testing.expectEqualStrings("ERR ParseError", res);
 }

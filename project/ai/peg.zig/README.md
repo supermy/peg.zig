@@ -63,6 +63,8 @@ const r = try p("foo123 = 42");
 | `map` | `comptime parser, T, f` | 将匹配文本转换为类型化值 |
 | `between` | `comptime open, parser, close` | 用开闭定界符包裹解析器 |
 | `sepBy1` | `comptime parser, sep` | 一个或多个由分隔符分隔的元素（含无限循环保护） |
+| `manyN` | `comptime parser, n` | 精确匹配 n 次 |
+| `mapTry` | `comptime parser, T, f` | 将匹配文本转换为类型化值（映射函数可返回错误） |
 
 ### 预定义解析器
 
@@ -208,7 +210,7 @@ zig build
 ./zig-out/bin/peg file input.txt expr
 ```
 
-支持的命令：`expr`、`ident`、`int`、`email`、`hex`、`phone`、`idcard`、`url`、`ipv4`、`date`、`zip`、`json-fmt`、`json-min`、`json-csv`、`json-validate`、`sql-fmt`、`uuid`、`cron`、`url-parse`、`text-stat`、`dsl`、`file`、`help`。
+支持的命令：`expr`、`ident`、`int`、`email`、`hex`、`phone`、`idcard`、`url`、`ipv4`、`date`、`zip`、`json-fmt`、`json-min`、`json-csv`、`json-validate`、`sql-fmt`、`uuid`、`cron`、`url-parse`、`text-stat`、`dsl <query> <json-data>`、`file`、`help`。
 
 ### JSON 工具
 
@@ -265,6 +267,15 @@ zig build
 ./zig-out/bin/peg dsl "SELECT name WHERE age > 25" '[{"name":"Alice","age":30},{"name":"Bob","age":20}]'
 # 输出: [{"name":"Alice"}]
 ```
+
+## 构建依赖
+
+| 组件 | 依赖 | 安装方式 |
+|------|------|----------|
+| CLI / 库 / 测试 | 无 | `zig build` |
+| NNG 服务端 | libnng | macOS: `brew install nng`，Ubuntu: `apt install libnng-dev` |
+| HTTP 服务 | libevent | macOS: `brew install libevent`，Ubuntu: `apt install libevent-dev` |
+| WASM 模块 | 无 | `zig build`（自动生成 `zig-out/bin/peg-wasm.wasm`） |
 
 ## NNG 服务端
 
@@ -331,12 +342,17 @@ const input = new TextEncoder().encode('{"name":"Alice"}');
 const ptr = exports.wasmAlloc(input.length);
 new Uint8Array(exports.memory.buffer, ptr, input.length).set(input);
 
+// 分配输出长度指针（WASM32 上 usize 为 4 字节）
+const outLenPtr = exports.wasmAlloc(4);
+
 // 调用函数
-const outLenPtr = exports.wasmAlloc(8);
 const outPtr = exports.jsonPrettify(ptr, input.length, outLenPtr);
-const outLen = new BigUint64Array(exports.memory.buffer, outLenPtr, 1)[0];
-const result = new Uint8Array(exports.memory.buffer, outPtr, Number(outLen));
+const outLen = new Uint32Array(exports.memory.buffer, outLenPtr, 1)[0];
+const result = new Uint8Array(exports.memory.buffer, outPtr, outLen);
 console.log(new TextDecoder().decode(result));
+
+// 请求间重置内存（重要：FBA 不会自动释放）
+exports.wasmReset();
 ```
 
 ## HTTP API 服务

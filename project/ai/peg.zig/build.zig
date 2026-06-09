@@ -152,26 +152,33 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     wasm_mod.addImport("peg", peg_mod);
-    wasm_mod.addImport("json_tool", b.createModule(.{
+    const wasm_json_tool_mod = b.createModule(.{
         .root_source_file = b.path("src/json_tool.zig"),
         .target = wasm_target,
         .optimize = optimize,
-    }));
-    wasm_mod.addImport("sql_tool", b.createModule(.{
+    });
+    wasm_json_tool_mod.addImport("peg", peg_mod);
+    wasm_mod.addImport("json_tool", wasm_json_tool_mod);
+    const wasm_sql_tool_mod = b.createModule(.{
         .root_source_file = b.path("src/sql_tool.zig"),
         .target = wasm_target,
         .optimize = optimize,
-    }));
-    wasm_mod.addImport("oschina_tools", b.createModule(.{
+    });
+    wasm_mod.addImport("sql_tool", wasm_sql_tool_mod);
+    const wasm_oschina_tools_mod = b.createModule(.{
         .root_source_file = b.path("src/oschina_tools.zig"),
         .target = wasm_target,
         .optimize = optimize,
-    }));
-    wasm_mod.addImport("dsl_tool", b.createModule(.{
+    });
+    wasm_oschina_tools_mod.addImport("peg", peg_mod);
+    wasm_mod.addImport("oschina_tools", wasm_oschina_tools_mod);
+    const wasm_dsl_tool_mod = b.createModule(.{
         .root_source_file = b.path("src/dsl_tool.zig"),
         .target = wasm_target,
         .optimize = optimize,
-    }));
+    });
+    wasm_dsl_tool_mod.addImport("peg", peg_mod);
+    wasm_mod.addImport("dsl_tool", wasm_dsl_tool_mod);
 
     const wasm_obj = b.addObject(.{
         .name = "peg-wasm",

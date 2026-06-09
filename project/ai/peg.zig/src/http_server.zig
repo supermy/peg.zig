@@ -12,8 +12,7 @@ const c = @cImport({
     @cInclude("event2/keyvalq_struct.h");
 });
 
-var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-const allocator = gpa.allocator();
+const allocator = std.heap.page_allocator;
 
 fn sendJson(req: ?*c.evhttp_request, code: c_int, body: []const u8) void {
     const out = c.evhttp_request_get_output_buffer(req);
@@ -23,13 +22,55 @@ fn sendJson(req: ?*c.evhttp_request, code: c_int, body: []const u8) void {
 }
 
 fn sendError(req: ?*c.evhttp_request, code: c_int, msg: []const u8) void {
-    const fmt = "{{\"error\":\"{s}\"}}";
-    const body = std.fmt.allocPrint(allocator, fmt, .{msg}) catch {
-        c.evhttp_send_reply(req, code, msg, null);
+    var buf = std.array_list.AlignedManaged(u8, null).init(allocator);
+    defer buf.deinit();
+    buf.appendSlice("{\"error\":\"") catch {
+        c.evhttp_send_reply(req, code, msg.ptr, null);
+        return;
+    };
+    writeJsonStringContentTo(&buf, msg) catch {
+        c.evhttp_send_reply(req, code, msg.ptr, null);
+        return;
+    };
+    buf.appendSlice("\"}") catch {
+        c.evhttp_send_reply(req, code, msg.ptr, null);
+        return;
+    };
+    const body = buf.toOwnedSlice() catch {
+        c.evhttp_send_reply(req, code, msg.ptr, null);
         return;
     };
     defer allocator.free(body);
     sendJson(req, code, body);
+}
+
+fn writeJsonStringContentTo(buf: *std.array_list.AlignedManaged(u8, null), s: []const u8) !void {
+    for (s) |ch| {
+        switch (ch) {
+            '\\' => try buf.appendSlice("\\\\"),
+            '"' => try buf.appendSlice("\\\""),
+            '\n' => try buf.appendSlice("\\n"),
+            '\r' => try buf.appendSlice("\\r"),
+            '\t' => try buf.appendSlice("\\t"),
+            else => {
+                if (ch < 0x20) {
+                    try buf.appendSlice("\\u00");
+                    const hi: u8 = ch >> 4;
+                    const lo: u8 = ch & 0x0f;
+                    try buf.append(if (hi < 10) '0' + hi else 'a' + (hi - 10));
+                    try buf.append(if (lo < 10) '0' + lo else 'a' + (lo - 10));
+                } else {
+                    try buf.append(ch);
+                }
+            },
+        }
+    }
+}
+
+fn writeJsonStringTo(buf: *std.array_list.AlignedManaged(u8, null), s: []const u8) !void {
+    try buf.append('"');
+    try writeJsonStringContentTo(buf, s);
+    try buf.append('"');
 }
 
 fn readBody(req: ?*c.evhttp_request) ![]const u8 {
@@ -127,7 +168,7 @@ fn routeValidateCrontab(req: ?*c.evhttp_request) void {
     };
     defer if (body.len > 0) allocator.free(body);
 
-    const valid = oschina_tools.validateCrontab(body);
+    const valid = oschina_tools.validateCron(body);
     const resp = if (valid) "{\"valid\":true}" else "{\"valid\":false}";
     sendJson(req, 200, resp);
 }
@@ -158,14 +199,25 @@ fn routeDslQuery(req: ?*c.evhttp_request) void {
     };
     defer parsed.deinit();
 
-    const query = if (parsed.value.object.get("query")) |v| v.string else {
+    const query_val = parsed.value.object.get("query") orelse {
         sendError(req, 400, "missing query");
         return;
     };
-    const data = if (parsed.value.object.get("data")) |v| v.string else {
+    if (query_val != .string) {
+        sendError(req, 400, "query must be string");
+        return;
+    }
+    const query = query_val.string;
+
+    const data_val = parsed.value.object.get("data") orelse {
         sendError(req, 400, "missing data");
         return;
     };
+    if (data_val != .string) {
+        sendError(req, 400, "data must be string");
+        return;
+    }
+    const data = data_val.string;
 
     const result = dsl_tool.execute(allocator, query, data) catch {
         sendError(req, 400, "dsl execution failed");
@@ -188,22 +240,47 @@ fn routePegParse(req: ?*c.evhttp_request) void {
     };
     defer parsed.deinit();
 
-    const input = if (parsed.value.object.get("input")) |v| v.string else {
+    const input_val = parsed.value.object.get("input") orelse {
         sendError(req, 400, "missing input");
         return;
     };
-    const grammar = if (parsed.value.object.get("grammar")) |v| v.string else {
+    if (input_val != .string) {
+        sendError(req, 400, "input must be string");
+        return;
+    }
+    const input = input_val.string;
+
+    const grammar_val = parsed.value.object.get("grammar") orelse {
         sendError(req, 400, "missing grammar");
         return;
     };
+    if (grammar_val != .string) {
+        sendError(req, 400, "grammar must be string");
+        return;
+    }
+    const grammar = grammar_val.string;
 
-    const parser = peg.tag(grammar);
-    const result = parser(input) catch {
+    // Runtime tag match (peg.tag requires comptime, so use std.mem.startsWith)
+    if (!std.mem.startsWith(u8, input, grammar)) {
         sendJson(req, 200, "{\"matched\":false}");
         return;
-    };
+    }
 
-    const resp = std.fmt.allocPrint(allocator, "{{\"matched\":true,\"rest\":\"{s}\"}}", .{result.rest}) catch {
+    var resp_buf = std.array_list.AlignedManaged(u8, null).init(allocator);
+    defer resp_buf.deinit();
+    resp_buf.appendSlice("{\"matched\":true,\"rest\":") catch {
+        sendError(req, 500, "internal error");
+        return;
+    };
+    writeJsonStringTo(&resp_buf, input[grammar.len..]) catch {
+        sendError(req, 500, "internal error");
+        return;
+    };
+    resp_buf.append('}') catch {
+        sendError(req, 500, "internal error");
+        return;
+    };
+    const resp = resp_buf.toOwnedSlice() catch {
         sendError(req, 500, "internal error");
         return;
     };
@@ -251,13 +328,12 @@ export fn requestHandler(req: ?*c.evhttp_request, arg: ?*anyopaque) void {
     }
 }
 
-pub fn main() !void {
-    const args = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, args);
+pub fn main(init: std.process.Init) !void {
+    const args = init.minimal.args.vector;
 
     var port: u16 = 8080;
-    if (args.len > 2 and std.mem.eql(u8, args[1], "-p")) {
-        port = try std.fmt.parseInt(u16, args[2], 10);
+    if (args.len > 2 and std.mem.eql(u8, std.mem.sliceTo(args[1], 0), "-p")) {
+        port = try std.fmt.parseInt(u16, std.mem.sliceTo(args[2], 0), 10);
     }
 
     const base = c.event_base_new();

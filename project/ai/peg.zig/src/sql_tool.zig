@@ -55,7 +55,7 @@ pub fn formatSql(allocator: std.mem.Allocator, input: []const u8) ![]const u8 {
             prev_newline = false;
         }
 
-        if (isKeywordEndLine(upper, next_token)) {
+        if (try isKeywordEndLine(allocator, upper, next_token)) {
             try buf.append('\n');
             prev_newline = true;
         }
@@ -89,11 +89,11 @@ fn isKeywordStart(s: []const u8) bool {
     return false;
 }
 
-fn isKeywordEndLine(s: []const u8, next: ?[]const u8) bool {
+fn isKeywordEndLine(allocator: std.mem.Allocator, s: []const u8, next: ?[]const u8) !bool {
     if (std.mem.eql(u8, s, "FROM") or std.mem.eql(u8, s, "WHERE") or std.mem.eql(u8, s, "SET") or std.mem.eql(u8, s, "VALUES")) return true;
     if (next) |n| {
-        var upper_buf: [64]u8 = undefined;
-        const upper = std.ascii.upperString(&upper_buf, n);
+        const upper = try std.ascii.allocUpperString(allocator, n);
+        defer allocator.free(upper);
         if (isKeywordStart(upper)) return true;
     }
     return false;
