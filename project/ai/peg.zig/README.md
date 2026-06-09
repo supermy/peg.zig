@@ -177,6 +177,136 @@ const r = try p("user.name@example.com rest"); // r.matched == "user.name@exampl
 - **类型安全组合**：`choice`/`opt` 构造新的 `Result` 值，确保与 `map` 产生的 `ResultT(T)` 解析器兼容。
 - **零分配**：纯解析，无堆分配 — 所有结果均为原始输入的切片。
 
+## CLI 工具
+
+项目包含一个命令行解析工具 `peg`：
+
+```bash
+# 构建 CLI
+zig build
+
+# 解析算术表达式
+./zig-out/bin/peg expr "1 + 2 * 3"
+# 输出: 1 + 2 * 3
+#       = 7
+
+# 解析标识符
+./zig-out/bin/peg ident "foo123"
+# 输出: matched: foo123
+#       rest:
+
+# 解析整数
+./zig-out/bin/peg int "-456"
+
+# 解析邮箱格式
+./zig-out/bin/peg email "user@example.com"
+
+# 解析十六进制颜色
+./zig-out/bin/peg hex "#a1B2c3"
+
+# 从文件解析
+./zig-out/bin/peg file input.txt expr
+```
+
+支持的命令：`expr`、`ident`、`int`、`email`、`hex`、`phone`、`idcard`、`url`、`ipv4`、`date`、`zip`、`json-fmt`、`json-min`、`json-csv`、`json-validate`、`sql-fmt`、`uuid`、`cron`、`url-parse`、`text-stat`、`dsl`、`review`、`tdd`、`refactor`、`file`、`help`。
+
+### JSON 工具
+
+```bash
+# JSON 美化
+./zig-out/bin/peg json-fmt '{"name":"Alice","age":30}'
+
+# JSON 压缩
+./zig-out/bin/peg json-min '{"name":"Alice","age":30}'
+
+# JSON 转 CSV（数组对象）
+./zig-out/bin/peg json-csv '[{"name":"Alice","age":30},{"name":"Bob","age":25}]'
+# 输出:
+# "name","age"
+# "Alice",30
+# "Bob",25
+
+# JSON 表单字段验证（支持 phone/email/idcard/url/ipv4/date/zip）
+# 输出每个字段的 pass 和 errmsg
+./zig-out/bin/peg json-validate '{"phone":"13800138000","email":"alice@example.com","zip":"10000"}'
+# 输出: {"phone":{"pass":true,"errmsg":""},"email":{"pass":true,"errmsg":""},"zip":{"pass":false,"errmsg":"Invalid zip format"}}
+```
+
+### SQL 格式化
+
+```bash
+./zig-out/bin/peg sql-fmt "SELECT id,name FROM users WHERE age > 18;"
+# 输出:
+# SELECT id,name
+# FROM users
+# WHERE age > 18;
+```
+
+### oschina 工具支持
+
+```bash
+# UUID 验证
+./zig-out/bin/peg uuid "550e8400-e29b-41d4-a716-446655440000"
+
+# Crontab 表达式验证
+./zig-out/bin/peg cron "0 2 * * *"
+
+# URL 解析
+./zig-out/bin/peg url-parse "https://example.com:8080/path?query=1#frag"
+
+# 文本统计
+./zig-out/bin/peg text-stat "Hello world\nLine two"
+```
+
+### 数据分析 DSL
+
+```bash
+# 对 JSON 数组执行类 SQL 查询（SELECT / WHERE）
+./zig-out/bin/peg dsl "SELECT name WHERE age > 25" '[{"name":"Alice","age":30},{"name":"Bob","age":20}]'
+# 输出: [{"name":"Alice"}]
+```
+
+### 程序开发命令
+
+```bash
+# 代码审查（检查 TODO/FIXME/panic/catch unreachable 等）
+./zig-out/bin/peg review src/main.zig
+
+# 运行 TDD（执行 zig build test）
+./zig-out/bin/peg tdd
+
+# 重构建议（检查长行、std.debug.print 等）
+./zig-out/bin/peg refactor src/main.zig
+```
+
+## NNG 服务端
+
+项目包含一个基于 NNG (req/rep 模式) 的 PEG 解析服务端：
+
+```bash
+# 构建服务端（需要安装 nng 库）
+zig build
+
+# 启动服务端
+./zig-out/bin/peg-server
+# PEG Server listening on tcp://localhost:5555
+```
+
+通信协议：
+```
+<GRAMMAR> <input> -> OK <result> | ERR <reason>
+```
+
+支持的文法：`EXPR`、`IDENT`、`INT`、`EMAIL`、`HEX`、`PHONE`、`IDCARD`、`URL`、`IPV4`、`DATE`、`ZIP`、`JSON-FMT`、`JSON-MIN`、`JSON-CSV`、`JSON-VALIDATE`、`SQL-FMT`。
+
+示例（使用 nng 客户端或 nc）：
+```bash
+# 发送请求
+printf 'EXPR 1 + 2 * 3' | nngcat --req --connect tcp://localhost:5555
+# 接收响应
+# OK 7
+```
+
 ## Zig 版本
 
 需要 Zig 0.16.0+。
