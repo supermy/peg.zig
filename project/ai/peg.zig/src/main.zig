@@ -4,7 +4,6 @@ const json_tool = @import("json_tool.zig");
 const sql_tool = @import("sql_tool.zig");
 const oschina_tools = @import("oschina_tools.zig");
 const dsl_tool = @import("dsl_tool.zig");
-const dev_tool = @import("dev_tool.zig");
 
 fn printUsage() void {
     std.debug.print("Usage: peg <command> [options]\n\n", .{});
@@ -30,9 +29,6 @@ fn printUsage() void {
     std.debug.print("  url-parse <input>     Parse URL components\n", .{});
     std.debug.print("  text-stat <input>     Text statistics (chars/words/lines)\n", .{});
     std.debug.print("  dsl <input>           Data analysis DSL query on JSON\n", .{});
-    std.debug.print("  review <path>         Code review for a file\n", .{});
-    std.debug.print("  tdd                   Run all tests (TDD mode)\n", .{});
-    std.debug.print("  refactor <path>       Simple refactoring suggestions\n", .{});
     std.debug.print("  file <path> <grammar> Parse file with specified grammar\n\n", .{});
     std.debug.print("Examples:\n", .{});
     std.debug.print("  peg expr \"1 + 2 * 3\"\n", .{});
@@ -473,28 +469,6 @@ fn runDsl(allocator: std.mem.Allocator, args: []const [*:0]const u8) !void {
     std.debug.print("{s}\n", .{out});
 }
 
-fn runReview(allocator: std.mem.Allocator, args: []const [*:0]const u8) !void {
-    if (args.len < 1) {
-        std.debug.print("Error: review requires a file path\n", .{});
-        return;
-    }
-    const path = std.mem.sliceTo(args[0], 0);
-    try dev_tool.reviewFile(allocator, path);
-}
-
-fn runTdd() !void {
-    try dev_tool.runTdd();
-}
-
-fn runRefactor(allocator: std.mem.Allocator, args: []const [*:0]const u8) !void {
-    if (args.len < 1) {
-        std.debug.print("Error: refactor requires a file path\n", .{});
-        return;
-    }
-    const path = std.mem.sliceTo(args[0], 0);
-    try dev_tool.suggestRefactor(allocator, path);
-}
-
 const c = @cImport({
     @cInclude("stdio.h");
     @cInclude("stdlib.h");
@@ -612,12 +586,6 @@ pub fn main(init: std.process.Init) !void {
         try runTextStat(allocator, command_args);
     } else if (std.mem.eql(u8, command, "dsl")) {
         try runDsl(allocator, command_args);
-    } else if (std.mem.eql(u8, command, "review")) {
-        try runReview(allocator, command_args);
-    } else if (std.mem.eql(u8, command, "tdd")) {
-        try runTdd();
-    } else if (std.mem.eql(u8, command, "refactor")) {
-        try runRefactor(allocator, command_args);
     } else if (std.mem.eql(u8, command, "file")) {
         try runFile(allocator, command_args);
     } else if (std.mem.eql(u8, command, "help") or std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h")) {

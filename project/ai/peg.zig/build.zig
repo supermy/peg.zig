@@ -140,4 +140,71 @@ pub fn build(b: *std.Build) void {
         .root_module = server_mod,
     });
     b.installArtifact(server_exe);
+
+    // WASM module
+    const wasm_target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+    });
+    const wasm_mod = b.createModule(.{
+        .root_source_file = b.path("src/wasm.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+    });
+    wasm_mod.addImport("peg", peg_mod);
+    wasm_mod.addImport("json_tool", b.createModule(.{
+        .root_source_file = b.path("src/json_tool.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+    }));
+    wasm_mod.addImport("sql_tool", b.createModule(.{
+        .root_source_file = b.path("src/sql_tool.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+    }));
+    wasm_mod.addImport("oschina_tools", b.createModule(.{
+        .root_source_file = b.path("src/oschina_tools.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+    }));
+    wasm_mod.addImport("dsl_tool", b.createModule(.{
+        .root_source_file = b.path("src/dsl_tool.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+    }));
+
+    const wasm_obj = b.addObject(.{
+        .name = "peg-wasm",
+        .root_module = wasm_mod,
+    });
+    wasm_obj.entry = .disabled;
+    wasm_obj.rdynamic = true;
+    b.getInstallStep().dependOn(&b.addInstallFile(wasm_obj.getEmittedBin(), "peg-wasm.wasm").step);
+
+    // WASM build check (no test runner for freestanding wasm)
+    const wasm_check = b.addExecutable(.{
+        .name = "peg-wasm-check",
+        .root_module = wasm_mod,
+    });
+    wasm_check.entry = .disabled;
+    const wasm_check_step = b.step("wasm-check", "Check WASM module compiles");
+    wasm_check_step.dependOn(&b.addInstallArtifact(wasm_check, .{}).step);
+
+    // HTTP server executable (links libevent)
+    const http_mod = b.createModule(.{
+        .root_source_file = b.path("src/http_server.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    http_mod.addImport("peg", peg_mod);
+    http_mod.linkSystemLibrary("event", .{});
+    http_mod.addSystemIncludePath(.{ .cwd_relative = "/usr/local/include" });
+    http_mod.addLibraryPath(.{ .cwd_relative = "/usr/local/lib" });
+
+    const http_exe = b.addExecutable(.{
+        .name = "peg-http",
+        .root_module = http_mod,
+    });
+    b.installArtifact(http_exe);
 }

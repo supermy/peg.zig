@@ -208,7 +208,7 @@ zig build
 ./zig-out/bin/peg file input.txt expr
 ```
 
-支持的命令：`expr`、`ident`、`int`、`email`、`hex`、`phone`、`idcard`、`url`、`ipv4`、`date`、`zip`、`json-fmt`、`json-min`、`json-csv`、`json-validate`、`sql-fmt`、`uuid`、`cron`、`url-parse`、`text-stat`、`dsl`、`review`、`tdd`、`refactor`、`file`、`help`。
+支持的命令：`expr`、`ident`、`int`、`email`、`hex`、`phone`、`idcard`、`url`、`ipv4`、`date`、`zip`、`json-fmt`、`json-min`、`json-csv`、`json-validate`、`sql-fmt`、`uuid`、`cron`、`url-parse`、`text-stat`、`dsl`、`file`、`help`。
 
 ### JSON 工具
 
@@ -266,19 +266,6 @@ zig build
 # 输出: [{"name":"Alice"}]
 ```
 
-### 程序开发命令
-
-```bash
-# 代码审查（检查 TODO/FIXME/panic/catch unreachable 等）
-./zig-out/bin/peg review src/main.zig
-
-# 运行 TDD（执行 zig build test）
-./zig-out/bin/peg tdd
-
-# 重构建议（检查长行、std.debug.print 等）
-./zig-out/bin/peg refactor src/main.zig
-```
-
 ## NNG 服务端
 
 项目包含一个基于 NNG (req/rep 模式) 的 PEG 解析服务端：
@@ -305,6 +292,91 @@ zig build
 printf 'EXPR 1 + 2 * 3' | nngcat --req --connect tcp://localhost:5555
 # 接收响应
 # OK 7
+```
+
+## WASM 模块
+
+项目支持编译为 WebAssembly 模块，供浏览器或 JS 宿主调用：
+
+```bash
+# 编译 WASM 模块
+zig build
+# 输出: zig-out/bin/peg-wasm.wasm
+```
+
+导出的函数（C ABI）：
+
+| 函数 | 说明 |
+|------|------|
+| `wasmAlloc(size)` | 分配内存，返回指针 |
+| `wasmFree(ptr, size)` | 释放内存 |
+| `wasmReset()` | 重置内部分配器 |
+| `pegTag(input, tag)` | 运行时标签匹配 |
+| `jsonPrettify(input)` | JSON 美化 |
+| `jsonMinify(input)` | JSON 压缩 |
+| `jsonToCsv(input)` | JSON 转 CSV |
+| `sqlFormat(input)` | SQL 格式化 |
+| `validateUuid(input)` | UUID 验证 |
+| `validateCrontab(input)` | Crontab 验证 |
+| `validateUrl(input)` | URL 验证 |
+| `dslQuery(query, data)` | DSL 查询 |
+
+JS 调用示例：
+```js
+const wasm = await WebAssembly.instantiateStreaming(fetch('peg-wasm.wasm'));
+const exports = wasm.instance.exports;
+
+// 分配输入内存
+const input = new TextEncoder().encode('{"name":"Alice"}');
+const ptr = exports.wasmAlloc(input.length);
+new Uint8Array(exports.memory.buffer, ptr, input.length).set(input);
+
+// 调用函数
+const outLenPtr = exports.wasmAlloc(8);
+const outPtr = exports.jsonPrettify(ptr, input.length, outLenPtr);
+const outLen = new BigUint64Array(exports.memory.buffer, outLenPtr, 1)[0];
+const result = new Uint8Array(exports.memory.buffer, outPtr, Number(outLen));
+console.log(new TextDecoder().decode(result));
+```
+
+## HTTP API 服务
+
+项目包含一个基于 libevent 的 HTTP REST API 服务：
+
+```bash
+# 构建 HTTP 服务（需要安装 libevent）
+zig build
+
+# 启动服务（默认端口 8080）
+./zig-out/bin/peg-http
+# 或指定端口
+./zig-out/bin/peg-http -p 3000
+```
+
+API 端点（全部 POST，除 `/health` 外）：
+
+| 端点 | 请求体 | 响应 |
+|------|--------|------|
+| `/health` | - | `{"status":"ok"}` |
+| `/api/json/prettify` | JSON 字符串 | 美化后的 JSON |
+| `/api/json/minify` | JSON 字符串 | 压缩后的 JSON |
+| `/api/json/to-csv` | JSON 数组 | CSV |
+| `/api/sql/format` | SQL 字符串 | 格式化 SQL |
+| `/api/validate/uuid` | UUID 字符串 | `{"valid":true/false}` |
+| `/api/validate/crontab` | Crontab 字符串 | `{"valid":true/false}` |
+| `/api/validate/url` | URL 字符串 | `{"valid":true/false}` |
+| `/api/dsl/query` | `{"query":"...","data":"..."}` | 查询结果 JSON |
+| `/api/peg/parse` | `{"input":"...","grammar":"..."}` | `{"matched":true/false}` |
+
+调用示例：
+```bash
+curl -X POST http://localhost:8080/api/json/prettify \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Alice","age":30}'
+
+curl -X POST http://localhost:8080/api/dsl/query \
+  -H "Content-Type: application/json" \
+  -d '{"query":"SELECT name WHERE age > 25","data":"[{\"name\":\"Alice\",\"age\":30}]"}'
 ```
 
 ## Zig 版本

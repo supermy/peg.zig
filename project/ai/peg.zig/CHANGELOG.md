@@ -4,6 +4,30 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.8.0] - 2026-06-09
+
+### 新增
+
+- **WASM 模块** (`src/wasm.zig`)：编译为 WebAssembly，支持浏览器/JS 宿主调用
+  - 导出内存管理函数：`wasmAlloc`、`wasmFree`、`wasmReset`
+  - 导出工具函数：`jsonPrettify`、`jsonMinify`、`jsonToCsv`、`sqlFormat`
+  - 导出验证函数：`validateUuid`、`validateCrontab`、`validateUrl`
+  - 导出 DSL 查询：`dslQuery`
+  - 导出 PEG 匹配：`pegTag`（运行时标签匹配）
+- **HTTP API 服务** (`src/http_server.zig`)：基于 libevent 的 REST API 服务
+  - `/health` 健康检查
+  - `/api/json/prettify`、`/api/json/minify`、`/api/json/to-csv`
+  - `/api/sql/format`
+  - `/api/validate/uuid`、`/api/validate/crontab`、`/api/validate/url`
+  - `/api/dsl/query`
+  - `/api/peg/parse`
+- `build.zig` 新增 WASM 构建目标 (`wasm32-freestanding`) 和 HTTP 服务构建目标
+
+### 变更
+
+- **清除程序开发命令**：从 CLI 中移除 `review`、`tdd`、`refactor` 命令及相关代码
+- 删除 `src/dev_tool.zig` 的 CLI 集成（模块保留）
+
 ## [0.7.0] - 2026-06-09
 
 ### 修复

@@ -133,6 +133,15 @@ pub const TextStats = struct {
     lines: usize,
 };
 
+/// Validate URL format (basic check)
+pub fn validateUrl(input: []const u8) bool {
+    var fba = std.heap.FixedBufferAllocator.init(&[_]u8{0} ** 1);
+    const alloc = fba.allocator();
+    const parts = parseUrl(alloc, input) catch return false;
+    defer parts.deinit(alloc);
+    return true;
+}
+
 fn isHexLower(c: u8) bool { return c >= 'a' and c <= 'f'; }
 fn isHexUpper(c: u8) bool { return c >= 'A' and c <= 'F'; }
 
