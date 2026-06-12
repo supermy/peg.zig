@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.16.0
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libnng-dev
+
+      - name: Run tests
+        run: zig build test
+
+  build:
+    name: Build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-linux
+          - os: macos-latest
+            target: aarch64-macos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.16.0
+
+      - name: Install dependencies (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libnng-dev
+
+      - name: Install dependencies (macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install libevent nng
+
+      - name: Build all targets
+        run: zig build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: peg-${{ matrix.target }}
+          path: |
+            zig-out/bin/peg
+            zig-out/bin/peg-server
+            zig-out/bin/peg-http
+
+  release:
+    name: Release
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.16.0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libnng-dev
+
+      - name: Build release
+        run: zig build -Doptimize=ReleaseFast
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp zig-out/bin/peg dist/
+          cp zig-out/bin/peg-server dist/
+          cp zig-out/bin/peg-http dist/
+          cp zig-out/bin/peg-wasm.wasm dist/ 2>/dev/null || true
+          cp README.md dist/
+          cp CHANGELOG.md dist/
+          cd dist && tar czf ../peg-${{ github.ref_name }}-linux-x86_64.tar.gz *
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: peg-*.tar.gz
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
